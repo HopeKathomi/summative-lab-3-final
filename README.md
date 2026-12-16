@@ -178,7 +178,7 @@ Example signup request:
 
 ```json
 {
-  "username": "alex",
+  "username": "kinuthia",
   "password": "123456789"
 }
 ```
@@ -187,7 +187,7 @@ Example login request:
 
 ```json
 {
-  "username": "alex",
+  "username": "kinuthia",
   "password": "123456789"
 }
 ```
