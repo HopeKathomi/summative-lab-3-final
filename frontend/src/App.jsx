@@ -1,54 +1,45 @@
-
 import { useEffect, useState } from "react";
 
-// Send requests to the Flask backend
-async function request(path, options = {}) {
-  const response = await fetch(`http://localhost:5555/api${path}`, {
-    ...options,
+// 1. Send requests to Flask
+async function request(path, method = "GET", body = null) {
+  const response = await fetch(`http://localhost:5000${path}`, {
+    method: method,
     credentials: "include",
     headers: {
-      ...(options.headers || {}),
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      "Content-Type": "application/json"
     },
+    body: body ? JSON.stringify(body) : null
   });
 
-  return readResponse(response);
-}
-
-// Handle responses from the backend
-async function readResponse(response) {
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json();
 
   if (!response.ok) {
-    const message =
-      data.error ||
-      (data.errors ? JSON.stringify(data.errors) : null) ||
-      `Request failed (${response.status})`;
-
-    throw new Error(message);
+    throw new Error(data.error || "Something went wrong");
   }
 
   return data;
 }
 
 export default function App() {
+
+  // 2. Store application data
   const [user, setUser] = useState(null);
   const [authMode, setAuthMode] = useState("login");
 
   const [authForm, setAuthForm] = useState({
     username: "",
-    email: "",
-    password: "",
+    password: ""
   });
 
   const [workouts, setWorkouts] = useState([]);
+
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
 
   const [form, setForm] = useState({
     date: new Date().toISOString().slice(0, 10),
     duration_minutes: 30,
-    notes: "",
+    notes: ""
   });
 
   const [editingId, setEditingId] = useState(null);
@@ -56,227 +47,210 @@ export default function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Send requests that create, update or delete data
-  async function mutation(path, method, body) {
-    let token = csrfToken;
 
-    if (!token) {
-      token = await refreshCsrf();
-    }
-
-    return request(path, {
-      method,
-      headers: {
-        "X-CSRF-Token": token,
-      },
-      ...(body !== undefined
-        ? { body: JSON.stringify(body) }
-        : {}),
-    });
-  }
-
-  // Load workouts from the backend
-  async function loadWorkouts(requestedPage = page) {
-    const data = await request(
-      `/workouts?page=${requestedPage}&per_page=5`
-    );
-
-    setWorkouts(data.workouts);
-    setPage(data.current_page);
-    setPages(Math.max(data.pages, 1));
-  }
-
-  // Check whether the user is already logged in
+  // 3. Check if user is logged in
   useEffect(() => {
-    async function checkSession() {
+    async function checkLogin() {
       try {
-        await refreshCsrf();
-
         const data = await request("/check_session");
 
         if (data.authenticated) {
           setUser(data.user);
-        } else {
-          setUser(null);
         }
       } catch (err) {
         setError(err.message);
       }
     }
 
-    checkSession();
+    checkLogin();
   }, []);
 
-  // Load workouts when a user logs in
-  useEffect(() => {
-    if (!user) {
-      setWorkouts([]);
-      return;
+
+  // 4. Get workouts from Flask
+  async function loadWorkouts(currentPage = 1) {
+    try {
+      const data = await request(
+        `/workouts?page=${currentPage}&per_page=5`
+      );
+
+      setWorkouts(data.workouts);
+      setPage(data.current_page);
+      setPages(Math.max(data.pages, 1));
+
+    } catch (err) {
+      setError(err.message);
     }
-
-    async function fetchWorkouts() {
-      try {
-        await loadWorkouts(1);
-      } catch (err) {
-        setError(err.message);
-      }
-    }
-
-    fetchWorkouts();
-  }, [user]);
-
-  // Update login and registration form fields
-  function updateAuthField(event) {
-    setAuthForm((current) => ({
-      ...current,
-      [event.target.name]: event.target.value,
-    }));
   }
 
-  // Handle login and registration
-  async function submitAuth(event) {
+
+  // 5. Load workouts when user logs in
+  useEffect(() => {
+    if (user) {
+      loadWorkouts(1);
+    } else {
+      setWorkouts([]);
+    }
+  }, [user]);
+
+
+  // 6. Update login and registration fields
+  function handleAuthChange(event) {
+    setAuthForm({
+      ...authForm,
+      [event.target.name]: event.target.value
+    });
+  }
+
+
+  // 7. Login or register
+  async function handleAuth(event) {
     event.preventDefault();
 
-    setBusy(true);
     setError("");
     setMessage("");
+    setBusy(true);
 
     try {
-      const token = csrfToken || await refreshCsrf();
+      let endpoint = "/login";
 
-      const endpoint =
-        authMode === "login" ? "/login" : "/register";
+      if (authMode === "register") {
+        endpoint = "/signup";
+      }
 
-      const payload =
-        authMode === "login"
-          ? {
-              email: authForm.email,
-              password: authForm.password,
-            }
-          : authForm;
-
-      const data = await request(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": token,
-        },
-        body: JSON.stringify(payload),
-      });
+      const data = await request(endpoint, "POST", authForm);
 
       setUser(data.user);
-      setCsrfToken(data.csrf_token);
 
       setAuthForm({
         username: "",
-        email: "",
-        password: "",
+        password: ""
       });
 
-      setMessage(data.message);
+      setMessage(data.message || "Successful!");
+
     } catch (err) {
       setError(err.message);
-    } finally {
-      setBusy(false);
     }
+
+    setBusy(false);
   }
 
-  // Log out
-  async function logout() {
-    setError("");
 
+  // 8. Logout
+  async function logout() {
     try {
-      await mutation("/logout", "DELETE");
+      await request("/logout", "DELETE");
 
       setUser(null);
-      setCsrfToken("");
       setMessage("You have logged out.");
+
     } catch (err) {
       setError(err.message);
     }
   }
 
-  // Update workout form fields
-  function updateWorkoutField(event) {
-    setForm((current) => ({
-      ...current,
-      [event.target.name]: event.target.value,
-    }));
+
+  // 9. Update workout form fields
+  function handleWorkoutChange(event) {
+    setForm({
+      ...form,
+      [event.target.name]: event.target.value
+    });
   }
 
-  // Create or update a workout
-  async function submitWorkout(event) {
+
+  // 10. Add or update a workout
+  async function handleWorkoutSubmit(event) {
     event.preventDefault();
 
-    setError("");
-    setMessage("");
-
-    const payload = {
+    const workoutData = {
       date: form.date,
       duration_minutes: Number(form.duration_minutes),
-      notes: form.notes,
+      notes: form.notes
     };
 
     try {
       if (editingId) {
-        await mutation(`/workouts/${editingId}`, "PATCH", payload);
+        await request(
+          `/workouts/${editingId}`,
+          "PATCH",
+          workoutData
+        );
 
         setMessage("Workout updated.");
+
       } else {
-        await mutation("/workouts", "POST", payload);
+        await request("/workouts", "POST", workoutData);
 
         setMessage("Workout created.");
       }
 
+      // Clear the form
       setEditingId(null);
 
       setForm({
         date: new Date().toISOString().slice(0, 10),
         duration_minutes: 30,
-        notes: "",
+        notes: ""
       });
 
-      await loadWorkouts(1);
+      loadWorkouts(1);
+
     } catch (err) {
       setError(err.message);
     }
   }
 
-  // Load a workout into the form for editing
-  function beginEdit(workout) {
+
+  // 11. Edit a workout
+  function editWorkout(workout) {
     setEditingId(workout.id);
 
     setForm({
       date: workout.date,
       duration_minutes: workout.duration_minutes,
-      notes: workout.notes,
+      notes: workout.notes || ""
     });
 
     window.scrollTo({
       top: 0,
-      behavior: "smooth",
+      behavior: "smooth"
     });
   }
 
-  // Delete a workout
+
+  // 12. Cancel editing
+  function cancelEdit() {
+    setEditingId(null);
+
+    setForm({
+      date: new Date().toISOString().slice(0, 10),
+      duration_minutes: 30,
+      notes: ""
+    });
+  }
+
+
+  // 13. Delete a workout
   async function deleteWorkout(id) {
     if (!window.confirm("Delete this workout?")) {
       return;
     }
 
-    setError("");
-
     try {
-      await mutation(`/workouts/${id}`, "DELETE");
+      await request(`/workouts/${id}`, "DELETE");
 
       setMessage("Workout deleted.");
 
-      await loadWorkouts(page);
+      loadWorkouts(page);
+
     } catch (err) {
       setError(err.message);
     }
   }
 
+
+  // 14. Display the application
   return (
     <main className="page-shell">
 
@@ -301,7 +275,8 @@ export default function App() {
         )}
       </header>
 
-      {/* Success and error messages */}
+
+      {/* Messages */}
       {message && (
         <div className="notice success">{message}</div>
       )}
@@ -310,8 +285,10 @@ export default function App() {
         <div className="notice error">{error}</div>
       )}
 
+
       {/* Login and registration */}
       {!user ? (
+
         <section className="auth-card">
 
           <p className="eyebrow">WELCOME</p>
@@ -326,31 +303,15 @@ export default function App() {
             Your workouts are private to your account.
           </p>
 
-          <form onSubmit={submitAuth} className="form-stack">
-
-            {authMode === "register" && (
-              <label>
-                Username
-
-                <input
-                  name="username"
-                  value={authForm.username}
-                  onChange={updateAuthField}
-                  minLength="3"
-                  maxLength="40"
-                  required
-                />
-              </label>
-            )}
+          <form onSubmit={handleAuth} className="form-stack">
 
             <label>
-              Email
+              Username
 
               <input
-                type="email"
-                name="email"
-                value={authForm.email}
-                onChange={updateAuthField}
+                name="username"
+                value={authForm.username}
+                onChange={handleAuthChange}
                 required
               />
             </label>
@@ -362,7 +323,7 @@ export default function App() {
                 type="password"
                 name="password"
                 value={authForm.password}
-                onChange={updateAuthField}
+                onChange={handleAuthChange}
                 minLength="8"
                 required
               />
@@ -382,12 +343,16 @@ export default function App() {
           </form>
 
           <p className="switch-auth">
+
             {authMode === "login"
               ? "New here?"
-              : "Already registered?"}{" "}
+              : "Already registered?"}
+
+            {" "}
 
             <button
               className="text-button"
+              type="button"
               onClick={() => {
                 setAuthMode(
                   authMode === "login" ? "register" : "login"
@@ -400,12 +365,16 @@ export default function App() {
                 ? "Create an account"
                 : "Sign in"}
             </button>
+
           </p>
 
         </section>
+
       ) : (
+
         <>
-          {/* Dashboard introduction */}
+
+          {/* Dashboard */}
           <section className="intro">
 
             <div>
@@ -428,12 +397,13 @@ export default function App() {
 
           </section>
 
+
           <section className="content-grid">
 
             {/* Workout form */}
             <form
               className="panel form-stack"
-              onSubmit={submitWorkout}
+              onSubmit={handleWorkoutSubmit}
             >
 
               <div>
@@ -442,11 +412,10 @@ export default function App() {
                 </p>
 
                 <h2>
-                  {editingId
-                    ? "Update workout"
-                    : "Log a workout"}
+                  {editingId ? "Update workout" : "Log a workout"}
                 </h2>
               </div>
+
 
               <label>
                 Date
@@ -455,10 +424,11 @@ export default function App() {
                   type="date"
                   name="date"
                   value={form.date}
-                  onChange={updateWorkoutField}
+                  onChange={handleWorkoutChange}
                   required
                 />
               </label>
+
 
               <label>
                 Duration (minutes)
@@ -469,10 +439,11 @@ export default function App() {
                   min="1"
                   max="1440"
                   value={form.duration_minutes}
-                  onChange={updateWorkoutField}
+                  onChange={handleWorkoutChange}
                   required
                 />
               </label>
+
 
               <label>
                 Notes
@@ -482,34 +453,29 @@ export default function App() {
                   rows="4"
                   maxLength="500"
                   value={form.notes}
-                  onChange={updateWorkoutField}
+                  onChange={handleWorkoutChange}
                   placeholder="What did you work on?"
                 />
               </label>
+
 
               <button className="button button-primary">
                 {editingId ? "Save changes" : "Add workout"}
               </button>
 
+
               {editingId && (
                 <button
                   type="button"
                   className="button button-quiet"
-                  onClick={() => {
-                    setEditingId(null);
-
-                    setForm({
-                      date: new Date().toISOString().slice(0, 10),
-                      duration_minutes: 30,
-                      notes: "",
-                    });
-                  }}
+                  onClick={cancelEdit}
                 >
                   Cancel editing
                 </button>
               )}
 
             </form>
+
 
             {/* Workout history */}
             <section className="panel">
@@ -527,7 +493,9 @@ export default function App() {
 
               </div>
 
+
               {workouts.length === 0 ? (
+
                 <div className="empty-state">
 
                   <span className="empty-icon">＋</span>
@@ -539,10 +507,13 @@ export default function App() {
                   </p>
 
                 </div>
+
               ) : (
+
                 <div className="workout-list">
 
                   {workouts.map((workout) => (
+
                     <article
                       className="workout-item"
                       key={workout.id}
@@ -560,6 +531,7 @@ export default function App() {
 
                       </div>
 
+
                       <h3>
                         {workout.duration_minutes} minute session
                       </h3>
@@ -568,16 +540,19 @@ export default function App() {
                         {workout.notes || "No notes added."}
                       </p>
 
+
                       <div className="item-actions">
 
                         <button
+                          type="button"
                           className="text-button"
-                          onClick={() => beginEdit(workout)}
+                          onClick={() => editWorkout(workout)}
                         >
                           Edit
                         </button>
 
                         <button
+                          type="button"
                           className="text-button danger-text"
                           onClick={() => deleteWorkout(workout.id)}
                         >
@@ -587,15 +562,19 @@ export default function App() {
                       </div>
 
                     </article>
+
                   ))}
 
                 </div>
+
               )}
+
 
               {/* Pagination */}
               <div className="pagination">
 
                 <button
+                  type="button"
                   className="button button-quiet"
                   disabled={page <= 1}
                   onClick={() => loadWorkouts(page - 1)}
@@ -603,11 +582,14 @@ export default function App() {
                   ← Previous
                 </button>
 
+
                 <span className="muted small">
                   {page} / {pages}
                 </span>
 
+
                 <button
+                  type="button"
                   className="button button-quiet"
                   disabled={page >= pages}
                   onClick={() => loadWorkouts(page + 1)}
@@ -620,11 +602,13 @@ export default function App() {
             </section>
 
           </section>
+
         </>
       )}
 
+
       <footer>
-        Workout Tracker · Flask sessions · React + Vite
+        Workout Tracker · Moringa · Module 5
       </footer>
 
     </main>
